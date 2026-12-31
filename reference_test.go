@@ -293,3 +293,21 @@ func TestIdenticalURLEncoded(t *testing.T) {
 	require.NoErrorf(t, err, "failed to create jsonreference: %v", err)
 	require.Equal(t, expected, actual)
 }
+
+func TestEncodedSlashInPathPreserved(t *testing.T) {
+	// An encoded slash is part of a single path segment and must not be
+	// normalized into a segment separator: the two refs below identify
+	// different documents.
+	encoded, err := New("https://ex.com/a%2Fb.json")
+	require.NoError(t, err)
+	assert.EqualT(t, "https://ex.com/a%2Fb.json", encoded.String())
+
+	plain, err := New("https://ex.com/a/b.json")
+	require.NoError(t, err)
+	assert.NotEqual(t, plain.String(), encoded.String())
+
+	// Duplicate real slashes still collapse, without decoding the %2F.
+	dup, err := New("https://ex.com/a//b%2fc.json")
+	require.NoError(t, err)
+	assert.EqualT(t, "https://ex.com/a/b%2Fc.json", dup.String())
+}
