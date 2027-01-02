@@ -25,14 +25,28 @@ const (
 //   - FlagRemoveDefaultPort
 //   - FlagRemoveDuplicateSlashes (and this was mixed in with the |)
 //
-// This also normalizes the URL into its urlencoded form by removing RawPath and RawFragment.
+// This also normalizes the URL into its urlencoded form by removing RawPath and RawFragment,
+// except when RawPath encodes a slash (%2F): that slash is part of a single path segment,
+// so dropping RawPath would turn it into a segment separator and identify a different
+// document ("https://ex.com/a%2Fb.json" vs "https://ex.com/a/b.json").
 func NormalizeURL(u *url.URL) {
 	lowercaseScheme(u)
 	lowercaseHost(u)
 	removeDefaultPort(u)
-	removeDuplicateSlashes(u)
 
-	u.RawPath = ""
+	if strings.Contains(strings.ToUpper(u.RawPath), "%2F") {
+		// Keep the encoded slash (in canonical uppercase form) and collapse
+		// duplicate real slashes in the escaped path, so RawPath stays a
+		// valid encoding of Path.
+		u.RawPath = collapseDuplicateSlashes(strings.ReplaceAll(u.RawPath, "%2f", "%2F"))
+		if path, err := url.PathUnescape(u.RawPath); err == nil {
+			u.Path = path
+		}
+	} else {
+		removeDuplicateSlashes(u)
+		u.RawPath = ""
+	}
+
 	u.RawFragment = ""
 }
 
@@ -112,24 +126,28 @@ func defaultPortForScheme(scheme string) string {
 // A path holding no "//" is left as it is, which is the common case and costs one scan and no
 // allocation.
 func removeDuplicateSlashes(u *url.URL) {
+	u.Path = collapseDuplicateSlashes(u.Path)
+}
+
+func collapseDuplicateSlashes(path string) string {
 	const doubleSlash = "//"
 
-	start := strings.Index(u.Path, doubleSlash)
+	start := strings.Index(path, doubleSlash)
 	if start < 0 {
-		return
+		return path
 	}
 
 	var collapsed strings.Builder
-	collapsed.Grow(len(u.Path))
-	collapsed.WriteString(u.Path[:start+1]) // everything up to and including the first slash of the run
+	collapsed.Grow(len(path))
+	collapsed.WriteString(path[:start+1]) // everything up to and including the first slash of the run
 
-	for i := start + 1; i < len(u.Path); i++ {
-		c := u.Path[i]
-		if c == '/' && u.Path[i-1] == '/' {
+	for i := start + 1; i < len(path); i++ {
+		c := path[i]
+		if c == '/' && path[i-1] == '/' {
 			continue
 		}
 		collapsed.WriteByte(c)
 	}
 
-	u.Path = collapsed.String()
+	return collapsed.String()
 }
